@@ -191,6 +191,48 @@ sudo systemctl restart registroreservas
 
 ---
 
+## Contraseñas y secretos
+
+Hay dos ficheros, ninguno en el repositorio. Cada entorno tiene los suyos.
+
+| Fichero | Contenido | Quién lo usa |
+|---------|-----------|--------------|
+| `infrastructure/.env` | `MYSQL_ROOT_PASSWORD`, `CONFIG_MASTER_KEY` y datos del entorno (plantilla: `.env.example`) | Docker Compose |
+| `server/configuration/password.json` | Secretos del backend, cifrados con `CONFIG_MASTER_KEY` | Backend; se copia dentro de la imagen al construirla |
+
+Claves de `password.json`:
+
+| Clave | Uso |
+|-------|-----|
+| `sql.password` | Conexión a MySQL. Debe ser la misma que `MYSQL_ROOT_PASSWORD` |
+| `server.secretKey` | Firma de los tokens de sesión (JWT). Al cambiarla se cierran las sesiones |
+| `mail.reservas.password` | Correo de confirmaciones de reserva |
+| `mail.facturacion.password` | Correo de facturas y de check-in |
+| `mail.gmail.imap.user`, `mail.gmail.imap.password` | Lectura del buzón de Gmail |
+| `codigoEstablecimiento` | Código del establecimiento en el XML de check-in |
+
+`encryptSecrets.js` cifra las claves cuyo nombre contiene `password` o `secretKey`; el resto queda en claro. Las contraseñas de los usuarios de la aplicación no están aquí: se guardan en la tabla `users` con bcrypt.
+
+### Configurar un entorno nuevo
+
+1. Copiar `.env.example` a `.env` y rellenarlo.
+2. Crear `server/configuration/password.json` con las claves de la tabla en claro.
+3. Cifrarlo:
+
+   ```bash
+   docker compose run --rm --no-deps \
+     -v "$(pwd)/../server/configuration:/server/configuration" \
+     backend node configuration/encryptSecrets.js
+   rm -f ../server/configuration/*.bak
+   ```
+
+4. Limitar los permisos: `chmod 600 .env ../server/configuration/password.json`.
+5. Levantar con `./launch-docker.sh`. Tras cualquier cambio en `password.json` hay que reconstruir el backend: `docker compose up -d --build backend`.
+
+Al copiar `password.json` a otra máquina hay que llevar la misma `CONFIG_MASTER_KEY`.
+
+---
+
 ## Rotar la contraseña de la base de datos
 
 Cambiar `MYSQL_ROOT_PASSWORD` en `compose.yaml`/`.env` **no rota la contraseña real** de un MySQL que ya tiene datos: esa variable solo la usa la imagen oficial de MySQL para fijarla la primera vez que se inicializa el volumen (`bbdd/data`). En un despliegue ya en marcha hay que rotarla a mano contra el MySQL en vivo:
@@ -203,14 +245,18 @@ docker compose exec db sh -c 'mysqldump -u root -p"$MYSQL_ROOT_PASSWORD" casadem
 
 # 2. Generar contraseña nueva y rotarla en el MySQL en vivo
 NEW_PASS=$(openssl rand -hex 24)
-docker compose exec db mysql -u root -p"$MYSQL_ROOT_PASSWORD" -e \
-  "ALTER USER 'root'@'%' IDENTIFIED BY '${NEW_PASS}'; ALTER USER 'root'@'localhost' IDENTIFIED BY '${NEW_PASS}'; FLUSH PRIVILEGES;"
+# (la contraseña actual se lee dentro del contenedor: en el host la variable no existe)
+docker compose exec -T db sh -c 'mysql -u root -p"$MYSQL_ROOT_PASSWORD"' <<SQL
+ALTER USER 'root'@'%' IDENTIFIED BY '${NEW_PASS}';
+ALTER USER 'root'@'localhost' IDENTIFIED BY '${NEW_PASS}';
+FLUSH PRIVILEGES;
+SQL
 
 # Verificar que la nueva contraseña funciona antes de seguir
 docker compose exec db mysql -u root -p"${NEW_PASS}" -e "SELECT 1;"
 
 # 3. Guardar la nueva contraseña en .env
-echo "MYSQL_ROOT_PASSWORD=${NEW_PASS}" >> .env
+sed -i "s/^MYSQL_ROOT_PASSWORD=.*/MYSQL_ROOT_PASSWORD=${NEW_PASS}/" .env
 
 # 4. Actualizar la contraseña en la configuración del backend y volver a cifrarla
 docker compose run --rm \
