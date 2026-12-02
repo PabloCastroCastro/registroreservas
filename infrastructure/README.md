@@ -231,5 +231,5 @@ Verificar que el backend arrancó bien antes de dar la rotación por terminada:
 
 ```bash
 docker compose logs --tail=30 backend
-curl -s http://localhost:3003/reserva -o /dev/null -w "%{http_code}\n"
+curl -sk https://localhost/reserva -o /dev/null -w "%{http_code}\n"
 ```
