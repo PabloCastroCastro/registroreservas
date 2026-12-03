@@ -68,4 +68,5 @@ Generado en `server/invoices/getInvoiceNumber.js` usando la tabla `casademiranda
 ## Archivos de configuración sensibles (no en repo)
 
 - `server/configuration/password.json` — contraseñas BD, email, secret JWT
-- `infrastructure/certs/` — certificados SSL autofirmados (sí están en repo)
+- `infrastructure/.env` — contraseña root de MySQL, `CONFIG_MASTER_KEY` y datos del entorno
+- `infrastructure/certs/*.key`, `*.crt` — certificado SSL autofirmado de la red local; se genera en cada máquina con `infrastructure/generate-cert.sh` (solo `dhparam.pem` está en el repo)

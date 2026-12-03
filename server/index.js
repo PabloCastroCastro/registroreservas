@@ -1,6 +1,4 @@
 import express from 'express';
-import https from 'https';
-import fs from 'fs';
 import cors from 'cors';
 
 import authRoutes from './routes/auth.js';
@@ -37,14 +35,7 @@ app.use('/', uploadBookingRoutes);
 app.use('/', dniRoutes);
 app.use('/', bankMovementsRoutes);
 
+// HTTPS lo termina nginx; el backend solo escucha en HTTP dentro de la red de Docker.
 app.listen(3003, function () {
     console.log('Servidor escuchando en el puerto 3003.');
 });
-
-const options = {
-    key: fs.readFileSync('../infrastructure/certs/casademiranda.key', 'utf8'),
-    cert: fs.readFileSync('../infrastructure/certs/casademiranda.crt', 'utf8'),
-};
-
-// Create an HTTPS service identical to the HTTP service.
-https.createServer(options, app).listen(443);

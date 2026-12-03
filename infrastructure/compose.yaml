@@ -19,7 +19,6 @@ services:
       - CONFIG_MASTER_KEY=${CONFIG_MASTER_KEY}
     volumes:
       - /project/node_modules
-      - ./certs:/infrastructure/certs
       - ./check-in:/server/check-in
       - ./facturas-proveedor:/server/facturas-proveedor
       - ./facturas-cliente:/server/facturas-cliente

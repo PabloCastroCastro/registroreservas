@@ -100,8 +100,16 @@ docker run hello-world
 ```bash
 git clone https://github.com/PabloCastroCastro/registroreservas.git
 cd registroreservas/infrastructure
-chmod +x launch-docker.sh db-import.sh
+chmod +x launch-docker.sh db-import.sh generate-cert.sh
 ```
+
+Generar el certificado autofirmado para el acceso por la red local, con la IP del servidor (la misma que `API_HOST` en `.env`):
+
+```bash
+./generate-cert.sh 192.168.1.171
+```
+
+La clave y el certificado no están en el repositorio: cada máquina genera los suyos. Caducan a los 825 días; para renovarlos, volver a ejecutar el script y `docker compose restart nginx`. El navegador avisará la primera vez porque es autofirmado. El acceso por Tailscale usa otro certificado (`tailscale-cert-renew.sh`).
 
 ---
 
