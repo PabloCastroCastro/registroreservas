@@ -200,10 +200,9 @@ Estos archivos no están en el repo y deben copiarse con `scp`:
 ```bash
 # Contraseñas
 scp server/configuration/password.json <usuario>@<ip-raspberry>:~/registroreservas/server/configuration/
-
-# Certificados SSL (si se renuevan)
-scp infrastructure/certs/* <usuario>@<ip-raspberry>:~/registroreservas/infrastructure/certs/
 ```
+
+El certificado SSL no se copia: se genera en la propia Raspberry Pi con `infrastructure/generate-cert.sh` (ver `infrastructure/README.md`).
 
 ### Gestión de contenedores
 
@@ -258,4 +257,5 @@ No soporta `color="warning"`, `color="failure"`, etc. en `<Button>`. Usar siempr
 | Archivo | Descripción |
 |---------|-------------|
 | `server/configuration/password.json` | Contraseñas BD, email, secret JWT |
-| `infrastructure/certs/` | Certificados SSL (sí están en el repo) |
+| `infrastructure/.env` | Contraseña de MySQL, clave maestra y datos del entorno |
+| `infrastructure/certs/*.key`, `*.crt` | Certificado SSL autofirmado; se genera en cada máquina con `generate-cert.sh` |
