@@ -12,6 +12,7 @@ services:
   backend:
     build:
       context: ../server
+    restart: unless-stopped
     networks:
       - node-network
     environment:
@@ -30,6 +31,7 @@ services:
   frontend:
     build:
       context: ../front/admin-casademiranda
+    restart: unless-stopped
     volumes:
       - /project/node_modules
     networks:
