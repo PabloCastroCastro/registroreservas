@@ -1,11 +1,9 @@
 services:
   db:
-    image: mysql
+    image: mysql:8.0.33
     restart: always
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-    ports:
-      - 3306:3306
     volumes:
       - ./bbdd/data:/var/lib/mysql
     networks: 
@@ -25,8 +23,6 @@ services:
       - ./facturas-proveedor:/server/facturas-proveedor
       - ./facturas-cliente:/server/facturas-cliente
     tty: true
-    ports: 
-      - "3003:3003"
     command: npm run start
     depends_on:
        - db
@@ -34,8 +30,6 @@ services:
   frontend:
     build:
       context: ../front/admin-casademiranda
-    ports:
-      - 3000:3000
     volumes:
       - /project/node_modules
     networks:
