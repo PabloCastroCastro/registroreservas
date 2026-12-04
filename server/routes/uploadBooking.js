@@ -1,5 +1,4 @@
 import express from 'express';
-import fs from 'fs';
 import multer from 'multer';
 import XLSX from 'xlsx';
 import { authGuard } from '../middleware/auth.js';
@@ -7,15 +6,14 @@ import getInvoiceNumber from '../invoices/getInvoiceNumber.js';
 import saveBooking, { updateBookingRooms } from '../bookings/saveBooking.js';
 import { getBookingPriceForRoomAndDate } from '../rooms/bookingRoomPrices.js';
 import executeQuery from '../sql/sqlUtils.js';
+import { facturaDeReserva } from '../invoices/invoices.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
 
-// Una reserva facturada tiene su PDF en facturas-cliente (mientras no exista la tabla invoices, #197).
-// Su precio no se toca al reimportar: el listado y el informe de gestoría se calculan desde la
-// reserva y dejarían de cuadrar con la factura ya entregada.
-const estaFacturada = (confirmationNumber) =>
-    Boolean(confirmationNumber) && fs.existsSync(`./facturas-cliente/${confirmationNumber}.pdf`);
+// El precio de una reserva facturada no se toca al reimportar: la factura emitida no cambia y la
+// reserva dejaría de cuadrar con ella (GH-196, GH-197).
+const estaFacturada = async (bookingId) => Boolean(await facturaDeReserva(bookingId));
 
 const parseFloatFromText = (str) => typeof str === "string" ? parseFloat(str.replace(/[^\d.-]/g, '')) : str;
 
@@ -167,7 +165,7 @@ router.post('/upload-booking', upload.single("excelFile"), async function (req, 
                         const nuevas = habitaciones.map(clave).sort();
                         const hanCambiado = JSON.stringify(actuales) !== JSON.stringify(nuevas);
 
-                        if (hanCambiado && estaFacturada(existing[0].confirmation_number)) {
+                        if (hanCambiado && await estaFacturada(bookingId)) {
                             facturadasSinActualizar.push(existing[0].confirmation_number);
                             reservasOmitidas++;
                         } else if (hanCambiado) {
