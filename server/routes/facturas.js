@@ -1,7 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import { authGuard, adminGuard } from '../middleware/auth.js';
-import { generarFactura, previewFactura } from '../pdf/createPDF.js';
+import { emitirFactura, vistaPrevia, facturaDeReserva, FacturaExistenteError, DatosFacturaError } from '../invoices/invoices.js';
 import sendMail from '../mail/sendMail.js';
 import listInvoices from '../invoices/listInvoices.js';
 import { getInformeResumen } from '../invoices/informeGestoria.js';
@@ -13,68 +13,75 @@ const router = express.Router();
 
 const CONFIRMATION_NUMBER_RE = /^\d{11}$/;
 
-function parseBillBody(body) {
-    const checkInDate = new Date(body.fechaCheckIn).toLocaleDateString('es-ES');
-    const checkOutDate = new Date(body.fechaCheckOut).toLocaleDateString('es-ES');
-    const dias = Math.floor((new Date(body.fechaCheckOut) - new Date(body.fechaCheckIn)) / 86400000);
+// La reserva de la factura: bookingId en el cuerpo
+function reservaDelCuerpo(body) {
+    const bookingId = Number(body?.bookingId);
+    return Number.isInteger(bookingId) && bookingId > 0 ? bookingId : null;
+}
 
-    const habitaciones = Array.isArray(body.habitaciones)
-        ? body.habitaciones
-        : JSON.parse(body.habitaciones);
-
-    let extras = body.extras ?? [];
-    if (typeof extras === 'string') { try { extras = JSON.parse(extras); } catch { extras = []; } }
-
-    const reserva = {
-        numeroFactura: body.numeroFactura,
-        fechaReserva: checkOutDate,
-        fechaCheckIn: checkInDate,
-        fechaCheckOut: checkOutDate,
-        dias,
-        habitaciones,
-        tipo: body.tipo ?? 'personal',
-        concepto: body.concepto ?? null,
-        extras,
-    };
-    const cliente = {
-        nombre: body.nombre,
-        apellidos: body.apellidos,
-        dni: body.dni,
-        email: body.email,
-        direccion: body.direccion ?? null,
-        nombreEmpresa: body.nombreEmpresa ?? null,
-        codigoPostalCiudad: body.codigoPostalCiudad ?? null,
-        pais: body.pais ?? null,
-    };
-    return { reserva, cliente };
+function responderError(res, err, contexto) {
+    if (err instanceof FacturaExistenteError) {
+        return res.status(409).json({ message: err.message, invoice: err.factura });
+    }
+    if (err instanceof DatosFacturaError) {
+        return res.status(400).json({ message: err.message });
+    }
+    if (err?.code === 'EEXIST') {
+        // Hay un PDF con ese número sin registro en la base de datos (p. ej. sin migrar)
+        return res.status(409).json({ message: 'Ya existe un PDF con ese número de factura sin registro en la base de datos' });
+    }
+    console.error(contexto, err);
+    return res.sendStatus(500);
 }
 
 router.post('/factura/preview', async function (req, res) {
     if (!authGuard(req, res)) return;
 
+    const bookingId = reservaDelCuerpo(req.body);
+    if (!bookingId) return res.status(400).json({ message: 'Falta la reserva (bookingId)' });
     try {
-        const { reserva, cliente } = parseBillBody(req.body);
-        const buffer = await previewFactura(reserva, cliente);
+        const buffer = await vistaPrevia(bookingId, req.body);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', 'inline; filename="preview.pdf"');
         res.send(buffer);
     } catch (err) {
-        console.error('Error generando preview factura:', err);
-        res.sendStatus(500);
+        responderError(res, err, 'Error generando preview factura:');
     }
 });
 
+// Emite la factura de una reserva. Si ya tiene una, no se vuelve a emitir: 409 con la existente.
 router.post('/factura', async function (req, res) {
     if (!authGuard(req, res)) return;
 
     if (req.body.email && !isValidEmailFormat(req.body.email)) {
         return res.status(400).json({ message: 'El email no tiene un formato válido' });
     }
+    const bookingId = reservaDelCuerpo(req.body);
+    if (!bookingId) return res.status(400).json({ message: 'Falta la reserva (bookingId)' });
 
-    const { reserva, cliente } = parseBillBody(req.body);
-    await generarFactura(reserva, cliente);
-    sendMail(reserva.numeroFactura, cliente.nombre, cliente.apellidos, cliente.email, req.body.enviarACliente === true);
-    res.send('Datos recibidos correctamente.');
+    try {
+        const factura = await emitirFactura(bookingId, req.body);
+        const d = factura.destinatario;
+        sendMail(factura.numero, d.nombre, d.apellidos ?? '', d.email, req.body.enviarACliente === true);
+        res.status(201).json({ message: 'Factura emitida', invoice: await facturaDeReserva(bookingId) });
+    } catch (err) {
+        responderError(res, err, 'Error emitiendo factura:');
+    }
+});
+
+// La factura emitida de una reserva, o 404 si no tiene
+router.get('/factura/reserva/:bookingId', async function (req, res) {
+    if (!authGuard(req, res)) return;
+
+    const bookingId = Number(req.params.bookingId);
+    if (!Number.isInteger(bookingId) || bookingId <= 0) return res.sendStatus(400);
+    try {
+        const factura = await facturaDeReserva(bookingId);
+        if (!factura) return res.sendStatus(404);
+        res.json(factura);
+    } catch (err) {
+        responderError(res, err, 'Error buscando la factura de la reserva:');
+    }
 });
 
 router.get('/factura/list', async function (req, res) {

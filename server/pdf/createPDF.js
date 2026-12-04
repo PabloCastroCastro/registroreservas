@@ -1,11 +1,23 @@
 import PDFDocument from 'pdfkit';
-import fs from 'fs';
 
 // PDFKit wraps at word boundaries even with lineBreak:false, so truncate manually.
 // At fontSize 12 Times-Roman: ~6px/char. 450px column ≈ 75 chars, 165px ≈ 27 chars.
 const trunc = (str, max) => str && str.length > max ? str.slice(0, max - 1) + '…' : (str ?? '');
 
-function buildPDF(reserva, cliente) {
+const euros = (n) => Number(n).toFixed(2);
+
+// Genera el PDF de una factura (GH-197). No calcula nada: pinta las líneas y el total que recibe,
+// que salen del registro de la factura (invoices/invoices.js, documentoPdf).
+//
+// documento = {
+//   numero, fecha, fechaCheckIn, fechaCheckOut,       fechas ya formateadas (d/m/aaaa)
+//   tipo: 'personal' | 'empresa', concepto,
+//   cliente: { nombre, apellidos, dni, direccion, nombreEmpresa, codigoPostalCiudad, pais },
+//   lineas: [{ descripcion, cantidad, precio, total }],
+//   total, tiposIva: [10] o [10, 21],
+// }
+export function buildPDF(documento) {
+    const cliente = documento.cliente;
     return new Promise((resolve, reject) => {
         const doc = new PDFDocument();
         const chunks = [];
@@ -17,19 +29,19 @@ function buildPDF(reserva, cliente) {
         doc.lineCap('butt').moveTo(0, 0).lineTo(700, 0).lineWidth(10).fillAndStroke('green');
 
         doc.font('Times-Roman').fontSize(24).fillColor('green').text('Casa de Miranda', 75, 50);
-        doc.font('Times-Bold').fontSize(12).fillColor('#154360').text('Número Factura: ' + reserva.numeroFactura, 375, 62);
+        doc.font('Times-Bold').fontSize(12).fillColor('#154360').text('Número Factura: ' + documento.numero, 375, 62);
         doc.fontSize(10).fillColor('grey').text('Lugar Ézaro', 75, 80);
         doc.fontSize(10).fillColor('grey').text('15297, A Coruña', 75, 91);
         doc.fontSize(10).fillColor('grey').text('(+34) 659134018', 75, 102);
 
         doc.font('Times-Bold').fontSize(20).fillColor('#154360').text('Reserva', 75, 150);
-        doc.font('Times-Roman').fontSize(12).fillColor('green').text('Fecha: ' + reserva.fechaReserva, 75, 176);
+        doc.font('Times-Roman').fontSize(12).fillColor('green').text('Fecha: ' + documento.fecha, 75, 176);
 
         const col = { lineBreak: false, ellipsis: true };
-        const clientName = cliente.nombre + ' ' + (cliente.apellido1 ?? cliente.apellidos ?? '') + (cliente.apellido2 ? ' ' + cliente.apellido2 : '');
+        const clientName = cliente.nombre + ' ' + (cliente.apellidos ?? '');
         let nextY;
 
-        if (reserva.tipo === 'empresa') {
+        if (documento.tipo === 'empresa') {
             // Bloque datos fiscales empresa
             let ey = 205;
             doc.font('Times-Bold').fontSize(12).fillColor('#1B2631').text('Cliente:', 75, ey);
@@ -57,8 +69,8 @@ function buildPDF(reserva, cliente) {
             // Dates — mismo estilo que layout personal
             doc.font('Times-Bold').fontSize(12).fillColor('#1B2631').text('Check-in:', 350, 205, { ...col, width: 90 });
             doc.font('Times-Bold').fontSize(12).fillColor('#1B2631').text('Check-out:', 450, 205, { ...col, width: 75 });
-            doc.font('Times-Roman').fontSize(12).fillColor('grey').text(reserva.fechaCheckIn, 350, 219, { ...col, width: 90 });
-            doc.font('Times-Roman').fontSize(12).fillColor('grey').text(reserva.fechaCheckOut, 450, 219, { ...col, width: 75 });
+            doc.font('Times-Roman').fontSize(12).fillColor('grey').text(documento.fechaCheckIn, 350, 219, { ...col, width: 90 });
+            doc.font('Times-Roman').fontSize(12).fillColor('grey').text(documento.fechaCheckOut, 450, 219, { ...col, width: 75 });
             nextY = ey + 5;
         } else {
             // Layout personal: 4 columnas
@@ -68,8 +80,8 @@ function buildPDF(reserva, cliente) {
             doc.font('Times-Bold').fontSize(12).fillColor('#1B2631').text('Check-out:', 450, 210, { ...col, width: 75 });
             doc.font('Times-Roman').fontSize(12).fillColor('grey').text(trunc(clientName, 27), 75, 224, { ...col, width: 165 });
             doc.font('Times-Roman').fontSize(12).fillColor('grey').text(trunc(cliente.dni ?? '—', 14), 250, 224, { ...col, width: 90 });
-            doc.font('Times-Roman').fontSize(12).fillColor('grey').text(reserva.fechaCheckIn, 350, 224, { ...col, width: 90 });
-            doc.font('Times-Roman').fontSize(12).fillColor('grey').text(reserva.fechaCheckOut, 450, 224, { ...col, width: 75 });
+            doc.font('Times-Roman').fontSize(12).fillColor('grey').text(documento.fechaCheckIn, 350, 224, { ...col, width: 90 });
+            doc.font('Times-Roman').fontSize(12).fillColor('grey').text(documento.fechaCheckOut, 450, 224, { ...col, width: 75 });
             nextY = 238;
             if (cliente.direccion) {
                 doc.font('Times-Bold').fontSize(12).fillColor('#1B2631').text('Dirección:', 75, nextY);
@@ -79,9 +91,9 @@ function buildPDF(reserva, cliente) {
         }
 
         // Concepto (optional, ambos tipos)
-        if (reserva.concepto) {
+        if (documento.concepto) {
             doc.font('Times-Bold').fontSize(12).fillColor('#1B2631').text('Concepto:', 75, nextY);
-            doc.font('Times-Roman').fontSize(12).fillColor('grey').text(trunc(reserva.concepto, 70), 75, nextY + 14);
+            doc.font('Times-Roman').fontSize(12).fillColor('grey').text(trunc(documento.concepto, 70), 75, nextY + 14);
             nextY += 30;
         }
 
@@ -97,69 +109,22 @@ function buildPDF(reserva, cliente) {
         const rowsStartY = colLabelY + 20;
         let index = rowsStartY;
         let color = '#E5E8E8';
-        let importeTotal = 0;
 
-        // Room rows
-        for (let i = 0; i < reserva.habitaciones.length; i++) {
+        for (const linea of documento.lineas) {
             doc.lineCap('butt').moveTo(75, index).lineTo(525, index).lineWidth(15).fillOpacity(0.8).fillAndStroke(color);
-            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text('Habitación Doble (' + reserva.habitaciones[i].habitacion + ')', 76, index - 4);
+            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(trunc(linea.descripcion, 45), 76, index - 4);
 
-            const lengthDays = reserva.dias.toString().length * 5;
-            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(reserva.dias, 345 - lengthDays, index - 4);
+            const cantidad = String(Number(linea.cantidad));
+            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(cantidad, 345 - cantidad.length * 5, index - 4);
 
-            const price = parseFloat(reserva.habitaciones[i].precio).toFixed(2);
-            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(price + ' €', 440 - price.length * 5, index - 4);
+            const precio = euros(linea.precio);
+            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(precio + ' €', 440 - precio.length * 5, index - 4);
 
-            const totalRoomPrice = (reserva.dias * reserva.habitaciones[i].precio).toFixed(2);
-            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(totalRoomPrice + ' €', 520 - totalRoomPrice.length * 5, index - 4);
-
-            importeTotal += reserva.dias * reserva.habitaciones[i].precio;
-            color = color === '#E5E8E8' ? 'white' : '#E5E8E8';
-            index += 15;
-
-            // Supletorias
-            if (reserva.habitaciones[i].supletorias != null && reserva.habitaciones[i].supletorias > 0) {
-                doc.lineCap('butt').moveTo(75, index).lineTo(525, index).lineWidth(15).fillOpacity(0.8).fillAndStroke(color);
-                doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text('Supletoria', 76, index - 4);
-                doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(reserva.dias, 345 - lengthDays, index - 4);
-
-                const extraBedPrice = parseFloat(reserva.habitaciones[i].precioSupletoria).toFixed(2);
-                doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(extraBedPrice + ' €', 440 - extraBedPrice.length * 5, index - 4);
-
-                const totalExtraBedPrice = (reserva.dias * reserva.habitaciones[i].supletorias * reserva.habitaciones[i].precioSupletoria).toFixed(2);
-                doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(totalExtraBedPrice + ' €', 520 - totalExtraBedPrice.length * 5, index - 4);
-
-                importeTotal += reserva.dias * reserva.habitaciones[i].supletorias * reserva.habitaciones[i].precioSupletoria;
-                color = color === '#E5E8E8' ? 'white' : '#E5E8E8';
-                index += 15;
-            }
-
-            // Desayuno
-            doc.lineCap('butt').moveTo(75, index).lineTo(525, index).lineWidth(15).fillOpacity(0.8).fillAndStroke(color);
-            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text('Desayuno incluido', 76, index - 4);
-            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(reserva.dias, 345 - lengthDays, index - 4);
-            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text('0.00 €', 415, index - 4);
-            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text('0.00 €', 495, index - 4);
+            const total = euros(linea.total);
+            doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(total + ' €', 520 - total.length * 5, index - 4);
 
             color = color === '#E5E8E8' ? 'white' : '#E5E8E8';
             index += 15;
-        }
-
-        // Extra rows
-        if (reserva.extras && reserva.extras.length > 0) {
-            for (const extra of reserva.extras) {
-                doc.lineCap('butt').moveTo(75, index).lineTo(525, index).lineWidth(15).fillOpacity(0.8).fillAndStroke(color);
-                doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(extra.descripcion, 76, index - 4);
-                doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text('1', 340, index - 4);
-
-                const extraPrice = parseFloat(extra.precio).toFixed(2);
-                doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(extraPrice + ' €', 440 - extraPrice.length * 5, index - 4);
-                doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(extraPrice + ' €', 520 - extraPrice.length * 5, index - 4);
-
-                importeTotal += parseFloat(extra.precio);
-                color = color === '#E5E8E8' ? 'white' : '#E5E8E8';
-                index += 15;
-            }
         }
 
         // Fill rows to footer
@@ -172,11 +137,13 @@ function buildPDF(reserva, cliente) {
 
         doc.lineCap('butt').moveTo(75, index).lineTo(525, index).lineWidth(15).fillOpacity(0.8).fillAndStroke(color);
         doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text('El precio incluye', 76, index - 4);
-        doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text('10% IVA €', 480, index - 4);
+        // Los tipos de IVA de la factura: «10% IVA €» como siempre, o «10% y 21% IVA €» si hay extras al 21 %
+        const tiposIva = (documento.tiposIva?.length ? documento.tiposIva : [10]).map(t => `${Number(t)}%`).join(' y ') + ' IVA €';
+        doc.font('Times-Roman').fontSize(10).fillColor('#1B2631').text(tiposIva, 525 - tiposIva.length * 5, index - 4);
         doc.lineCap('butt').moveTo(75, index + 6).lineTo(525, index + 6).lineWidth(1).fillAndStroke('grey');
 
         const summaryY = index + 15;
-        const totalAmount = parseFloat(importeTotal).toFixed(2);
+        const totalAmount = euros(documento.total);
         doc.font('Times-Roman').fontSize(10).fillColor('#154360').text('Subtotal', 440, summaryY);
         doc.font('Times-Bold').fontSize(10).fillColor('#1B2631').text(totalAmount + ' €', 520 - totalAmount.length * 5, summaryY);
         doc.font('Times-Roman').fontSize(10).fillColor('#154360').text('Ajustes', 440, summaryY + 10);
@@ -185,14 +152,4 @@ function buildPDF(reserva, cliente) {
 
         doc.end();
     });
-}
-
-export async function generarFactura(reserva, cliente) {
-    const buffer = await buildPDF(reserva, cliente);
-    fs.mkdirSync('./facturas-cliente', { recursive: true });
-    fs.writeFileSync('./facturas-cliente/' + reserva.numeroFactura + '.pdf', buffer);
-}
-
-export async function previewFactura(reserva, cliente) {
-    return buildPDF(reserva, cliente);
 }

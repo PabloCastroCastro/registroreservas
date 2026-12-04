@@ -55,6 +55,9 @@ const sendMail = (idBooking, name, surname, email, enviarACliente = false) => {
                 cid: 'facebook'
             }
         ]
+    }).catch(err => {
+        // Sin esto, un fallo del servidor de correo es una promesa rechazada sin capturar y tumba el backend
+        console.error('Error enviando el correo de la factura:', err.message);
     });
 
 }

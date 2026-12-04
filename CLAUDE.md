@@ -55,6 +55,15 @@ Solo existen los colores **custom** definidos en `tailwind.config.js`. Los color
 ### Números de factura / confirmation_number
 Formato: `YYYYMMDD` (fecha checkout) + 3 dígitos secuenciales por fecha.
 Generado en `server/invoices/getInvoiceNumber.js` usando la tabla `casademiranda.invoice_sequence`.
+Hoy el número de factura es el `confirmation_number` de la reserva (separarlos es la #174).
+
+### Facturas emitidas (GH-197)
+- Son registros en `invoices`, `invoice_lines` (cada línea con su tipo de IVA) e `invoice_vat_lines`; lógica en `server/invoices/invoices.js`.
+- Se construyen desde la reserva en el servidor (habitaciones, supletorias, noches) más el formulario (destinatario, concepto, extras). La vista previa usa el mismo código.
+- **Inmutables**: no se modifican ni se vuelven a emitir (`POST /factura` devuelve 409 con la existente). Se corrigen con rectificativas (fase 2 de #197, pendiente).
+- El PDF se genera desde el registro (`pdf/createPDF.js` solo pinta) y nunca se sobrescribe. Listado e informe de gestoría leen de `invoices`, no de la reserva.
+- Una reserva facturada no se puede eliminar (409); sí cancelar o editar, con aviso.
+- Las facturas anteriores a GH-197 se cargaron desde sus PDF (`server/invoices/migrarFacturasPdf.js`, `source = 'migrada_pdf'`).
 
 ### Estado de reservas
 - `state = 'ok'` → reserva activa

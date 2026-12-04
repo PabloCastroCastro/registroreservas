@@ -11,6 +11,7 @@ import sendConfirmationBookingMail from '../confirmacion-reserva/sendMailConfirm
 import { checkAllRoomsAvailability } from '../bookings/checkAvailability.js';
 import { listBookingDishes, addBookingDish, removeBookingDish } from '../bookings/bookingDishes.js';
 import executeQuery from '../sql/sqlUtils.js';
+import { facturaDeReserva } from '../invoices/invoices.js';
 import { isValidEmailFormat } from '../validation/email.js';
 
 const router = express.Router();
@@ -173,6 +174,17 @@ router.delete('/reserva/:id', async (req, res) => {
     if (!authGuard(req, res)) return;
 
     const id = req.params['id'];
+    // Una reserva facturada no se puede eliminar: la factura emitida la necesita (GH-197)
+    let factura;
+    try {
+        factura = await facturaDeReserva(id);
+    } catch (err) {
+        console.error('Error comprobando la factura antes de eliminar:', err);
+        return res.sendStatus(500);
+    }
+    if (factura) {
+        return res.status(409).json({ message: `La reserva tiene la factura ${factura.invoiceNumber} y no se puede eliminar. Puedes cancelarla.`, invoice: factura });
+    }
     const rooms = await executeQuery('SELECT booking_room_id FROM casademiranda.booking_room WHERE booking_id = ?', [id]);
     for (const room of rooms) {
         await executeQuery('DELETE FROM casademiranda.booking_room_extra_bed WHERE booking_room_id = ?', [room.booking_room_id]);

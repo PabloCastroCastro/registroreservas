@@ -3,7 +3,8 @@ import Navbar from '../../components/navbar/navbar'
 import RoomComponent from '@/components/rooms/roomComponent';
 import { useRouter } from 'next/router'
 import type { Booking, ResponseError, RequestUpdateBooking } from '../../interfaces/booking'
-import type { Bill, BillExtra } from '@/interfaces/bill'
+import type { Bill, BillExtra, InvoiceSummary } from '@/interfaces/bill'
+import { viewInvoicePdf } from '@/services/invoices';
 import type { BookingDish } from '@/interfaces/bookingDish'
 import type { Dish } from '@/interfaces/menu'
 import * as APIBooking from "../../services/bookings";
@@ -116,6 +117,10 @@ export default function BookingPage() {
     const [billLoading, setBillLoading] = useState(false);
     const [billPreviewing, setBillPreviewing] = useState(false);
     const [billSuccess, setBillSuccess] = useState(false);
+    const [billError, setBillError] = useState<string | null>(null);
+    // Factura ya emitida de la reserva (GH-197): no se vuelve a emitir, se ve o se reenvía
+    const [invoice, setInvoice] = useState<InvoiceSummary | null>(null);
+    const [actionError, setActionError] = useState<string | null>(null);
 
     useEffect(() => {
         if (query.id === undefined || typeof query.id !== "string") return;
@@ -123,7 +128,18 @@ export default function BookingPage() {
         APIClient.getClientsByBookingId(query.id).then(setClients).catch(console.log);
         APIBookingDishes.getBookingDishes(query.id).then(setCenas).catch(console.log);
         APIMenu.getDishes().then(setMenuDishes).catch(console.log);
+        APIBilling.getInvoiceForBooking(query.id).then(setInvoice).catch(console.log);
     }, [query.id]);
+
+    async function handleViewInvoice() {
+        if (!invoice) return;
+        try {
+            const blob = await viewInvoicePdf(invoice.invoiceNumber);
+            window.open(URL.createObjectURL(blob), '_blank');
+        } catch (e: any) {
+            alert(`Error: ${e.message}`);
+        }
+    }
 
     async function loadCenas() {
         if (typeof query.id === "string") {
@@ -159,18 +175,19 @@ export default function BookingPage() {
         setBillConcepto('');
         // Pre-añadir cenas como un extra si hay pedidas
         const totalCenas = cenas.reduce((sum, c) => sum + Number(c.price) * c.quantity, 0);
-        setBillExtras(totalCenas > 0 ? [{ descripcion: 'Cenas', precio: Math.round(totalCenas * 100) / 100 }] : []);
+        setBillExtras(totalCenas > 0 ? [{ descripcion: 'Cenas', precio: Math.round(totalCenas * 100) / 100, iva: 10 }] : []);
         setBillEmail(clients?.[0]?.email ?? '');
         setBillEnviarACliente(false);
         setBillNombreEmpresa('');
         setBillCodigoPostalCiudad('');
         setBillPais('España');
         setBillSuccess(false);
+        setBillError(null);
         setShowBillModal(true);
     }
 
     function addExtra() {
-        setBillExtras(prev => [...prev, { descripcion: '', precio: 0 }]);
+        setBillExtras(prev => [...prev, { descripcion: '', precio: 0, iva: 10 }]);
     }
 
     function updateExtra(index: number, field: keyof BillExtra, value: string | number) {
@@ -184,8 +201,8 @@ export default function BookingPage() {
     function buildBillPayload(): Bill | null {
         if (!booking) return null;
         return {
+            bookingId: Number(booking.booking_id),
             tipo: billTipo,
-            numeroFactura: booking.confirmation_number,
             nombre: billName,
             apellidos: billSurname,
             dni: billDni,
@@ -196,14 +213,6 @@ export default function BookingPage() {
             pais: billTipo === 'empresa' ? billPais || undefined : undefined,
             direccion: billAddress || undefined,
             concepto: billConcepto || undefined,
-            fechaCheckIn: booking.check_in.toLocaleString(),
-            fechaCheckOut: booking.check_out.toLocaleString(),
-            habitaciones: booking.rooms.map(room => ({
-                habitacion: room.name,
-                precio: room.price,
-                supletorias: room.extra_beds ?? 0,
-                precioSupletoria: room.extra_beds ? room.price_extra_bed : 0
-            } as RequestRoom)),
             extras: billExtras.filter(e => e.descripcion.trim() !== ''),
         };
     }
@@ -222,12 +231,13 @@ export default function BookingPage() {
         const bill = buildBillPayload();
         if (!bill) return;
         setBillPreviewing(true);
+        setBillError(null);
         try {
             const blob = await APIBilling.previewBill(bill);
             const url = URL.createObjectURL(blob);
             window.open(url, '_blank');
-        } catch (err) {
-            console.error(err);
+        } catch (err: any) {
+            setBillError(err.message);
         } finally {
             setBillPreviewing(false);
         }
@@ -238,9 +248,22 @@ export default function BookingPage() {
         const bill = buildBillPayload();
         if (!bill) return;
         setBillLoading(true);
-        await APIBilling.createBill(bill).catch(console.error);
-        setBillLoading(false);
-        setBillSuccess(true);
+        setBillError(null);
+        try {
+            const result = await APIBilling.createBill(bill);
+            if (result.ok) {
+                setInvoice(result.invoice);
+                setBillSuccess(true);
+            } else {
+                // 409: la reserva ya tenía factura; se muestra la existente
+                if (result.invoice) setInvoice(result.invoice);
+                setBillError(result.message);
+            }
+        } catch (err: any) {
+            setBillError(err.message ?? 'No se ha podido emitir la factura');
+        } finally {
+            setBillLoading(false);
+        }
     }
 
     function registerCheckIn() {
@@ -370,7 +393,16 @@ export default function BookingPage() {
 
     async function handleDelete() {
         if (query.id && typeof query.id === "string") {
-            await APIBooking.deleteBooking(query.id);
+            setActionError(null);
+            const status = await APIBooking.deleteBooking(query.id);
+            if (status === 409) {
+                setActionError('La reserva tiene una factura emitida y no se puede eliminar. Puedes cancelarla.');
+                return;
+            }
+            if (status >= 400) {
+                setActionError(`No se ha podido eliminar la reserva (error ${status}).`);
+                return;
+            }
             router.push('/');
         }
     }
@@ -499,9 +531,21 @@ export default function BookingPage() {
                 </section>
 
             </div>
+            {invoice && (
+                <div className="mt-5 mx-4 md:mx-5 border border-green rounded-lg p-3 text-sm text-gray-dark">
+                    <span className="font-semibold">Facturada:</span> factura {invoice.invoiceNumber} · {invoice.total.toFixed(2)} € · {invoice.recipient}
+                </div>
+            )}
+            {actionError && (
+                <p className="mt-3 mx-4 md:mx-5 text-sm text-orange">{actionError}</p>
+            )}
             <div id="botones" className='mt-5 mb-10 px-4 md:px-5 flex flex-wrap gap-3'>
                 <Button className='rounded-full bg-green bg-opacity-50 text-gray-dark text-opacity-75' onClick={registerCheckIn}>Registrar CheckIn</Button>
-                <Button className='rounded-full bg-green bg-opacity-50 text-gray-dark text-opacity-75' onClick={openBillModal}>Generar Factura</Button>
+                {invoice ? (
+                    <Button className='rounded-full bg-green bg-opacity-50 text-gray-dark text-opacity-75' onClick={handleViewInvoice}>Ver Factura</Button>
+                ) : (
+                    <Button className='rounded-full bg-green bg-opacity-50 text-gray-dark text-opacity-75' onClick={openBillModal}>Generar Factura</Button>
+                )}
                 <Button className='rounded-full bg-blue bg-opacity-50 text-gray-dark text-opacity-75' onClick={openEditModal}>Editar Reserva</Button>
                 <Button className='rounded-full bg-yellow bg-opacity-50 text-gray-dark text-opacity-75' onClick={() => setShowConfirmModal('cancel')}>Cancelar Reserva</Button>
                 <Button className='rounded-full bg-orange bg-opacity-50 text-gray-dark text-opacity-75' onClick={() => setShowConfirmModal('delete')}>Eliminar Reserva</Button>
@@ -581,7 +625,7 @@ export default function BookingPage() {
 
                         {billSuccess ? (
                             <div className="text-center py-6">
-                                <p className="text-green font-semibold text-lg mb-4">Factura generada correctamente</p>
+                                <p className="text-green font-semibold text-lg mb-4">Factura {invoice?.invoiceNumber} emitida correctamente</p>
                                 <Button className='bg-gray-light text-gray-dark text-opacity-75' onClick={() => setShowBillModal(false)}>Cerrar</Button>
                             </div>
                         ) : (
@@ -708,6 +752,15 @@ export default function BookingPage() {
                                                         value={extra.precio}
                                                         onChange={e => updateExtra(i, 'precio', parseFloat(e.target.value) || 0)}
                                                     />
+                                                    <select
+                                                        className="w-20 rounded border border-gray-light p-1 text-sm text-gray-dark"
+                                                        title="IVA"
+                                                        value={extra.iva ?? 10}
+                                                        onChange={e => updateExtra(i, 'iva', Number(e.target.value))}
+                                                    >
+                                                        <option value={10}>10 %</option>
+                                                        <option value={21}>21 %</option>
+                                                    </select>
                                                     <button
                                                         onClick={() => removeExtra(i)}
                                                         className="text-orange text-xs font-semibold px-2"
@@ -720,6 +773,12 @@ export default function BookingPage() {
                                     )}
                                 </section>
 
+                                <p className="text-xs text-gray mt-4">
+                                    Una vez emitida, la factura no se puede modificar ni volver a emitir. Revisa la vista previa antes de confirmar.
+                                </p>
+                                {billError && (
+                                    <p className="text-sm text-orange mt-3">{billError}</p>
+                                )}
                                 <div className="flex justify-end gap-3 mt-5 flex-wrap">
                                     <Button className='bg-gray-light text-gray-dark text-opacity-75' onClick={() => setShowBillModal(false)}>Cancelar</Button>
                                     <Button
@@ -748,6 +807,11 @@ export default function BookingPage() {
                 <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
                     <div className="bg-white p-6 rounded-xl shadow-lg w-full max-w-lg">
                         <h2 className="text-xl font-semibold mb-4 text-gray-dark">Editar Reserva</h2>
+                        {invoice && (
+                            <p className="text-sm text-orange mb-3">
+                                Esta reserva tiene la factura {invoice.invoiceNumber} emitida. Los cambios no modifican la factura; si su importe era incorrecto, habrá que rectificarla.
+                            </p>
+                        )}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                                 <label className="text-gray-dark text-sm">Nombre</label>
@@ -948,16 +1012,27 @@ export default function BookingPage() {
                 <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
                     <div className="bg-white p-6 rounded-xl shadow-lg text-center">
                         {showConfirmModal === 'cancel' ? (
-                            <h2 className="text-xl font-semibold mb-4">¿Cancelar la reserva {booking?.confirmation_number}?</h2>
+                            <>
+                                <h2 className="text-xl font-semibold mb-4">¿Cancelar la reserva {booking?.confirmation_number}?</h2>
+                                {invoice && (
+                                    <p className="text-sm text-orange mb-4 max-w-md mx-auto">
+                                        Tiene la factura {invoice.invoiceNumber} emitida, que sigue vigente aunque se cancele la reserva. Si no corresponde cobrarla, habrá que rectificarla.
+                                    </p>
+                                )}
+                            </>
+                        ) : invoice ? (
+                            <h2 className="text-xl font-semibold mb-4 max-w-md">La reserva {booking?.confirmation_number} tiene la factura {invoice.invoiceNumber} emitida y no se puede eliminar. Puedes cancelarla.</h2>
                         ) : (
                             <h2 className="text-xl font-semibold mb-4">¿Eliminar la reserva {booking?.confirmation_number}? Esta acción no se puede deshacer.</h2>
                         )}
                         <div className="flex justify-center gap-4">
                             <Button className='bg-gray bg-opacity-50 text-gray-dark text-opacity-75' onClick={() => setShowConfirmModal(null)}>Volver</Button>
-                            <Button className={`bg-opacity-50 text-gray-dark text-opacity-75 ${showConfirmModal === 'cancel' ? 'bg-yellow' : 'bg-orange'}`}
-                                onClick={() => { setShowConfirmModal(null); showConfirmModal === 'cancel' ? handleCancel() : handleDelete(); }}>
-                                {showConfirmModal === 'cancel' ? 'Cancelar reserva' : 'Eliminar reserva'}
-                            </Button>
+                            {!(showConfirmModal === 'delete' && invoice) && (
+                                <Button className={`bg-opacity-50 text-gray-dark text-opacity-75 ${showConfirmModal === 'cancel' ? 'bg-yellow' : 'bg-orange'}`}
+                                    onClick={() => { setShowConfirmModal(null); showConfirmModal === 'cancel' ? handleCancel() : handleDelete(); }}>
+                                    {showConfirmModal === 'cancel' ? 'Cancelar reserva' : 'Eliminar reserva'}
+                                </Button>
+                            )}
                         </div>
                     </div>
                 </div>

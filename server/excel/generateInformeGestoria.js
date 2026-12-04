@@ -54,12 +54,12 @@ export async function generateInformeExcel(year, quarter) {
     addDataRows(sheet, clientes, c => [
         c.confirmationNumber,
         new Date(c.checkOut).toLocaleDateString('es-ES'),
-        c.nights,
+        c.nights ?? '',
         c.roomPrice,
         c.extraBedCount ?? '',
         c.extraBedPrice ?? '',
         c.total,
-        '',
+        c.notes ?? '',
     ], [4, 6, 7]);
 
     sheet.addRow([]);
