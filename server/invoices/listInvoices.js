@@ -59,6 +59,8 @@ const listInvoices = async (year, quarter) => {
     return matched
         .map(number => invoices.get(number))
         .filter(Boolean)
+        // A céntimos, igual que el total del PDF (pdf/createPDF.js)
+        .map(invoice => ({ ...invoice, total: Number(invoice.total.toFixed(2)) }))
         .sort((a, b) => a.confirmationNumber.localeCompare(b.confirmationNumber));
 };
 

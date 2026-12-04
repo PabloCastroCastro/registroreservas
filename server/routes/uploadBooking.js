@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import multer from 'multer';
 import XLSX from 'xlsx';
 import { authGuard } from '../middleware/auth.js';
@@ -9,6 +10,12 @@ import executeQuery from '../sql/sqlUtils.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
+
+// Una reserva facturada tiene su PDF en facturas-cliente (mientras no exista la tabla invoices, #197).
+// Su precio no se toca al reimportar: el listado y el informe de gestoría se calculan desde la
+// reserva y dejarían de cuadrar con la factura ya entregada.
+const estaFacturada = (confirmationNumber) =>
+    Boolean(confirmationNumber) && fs.existsSync(`./facturas-cliente/${confirmationNumber}.pdf`);
 
 const parseFloatFromText = (str) => typeof str === "string" ? parseFloat(str.replace(/[^\d.-]/g, '')) : str;
 
@@ -88,6 +95,7 @@ router.post('/upload-booking', upload.single("excelFile"), async function (req, 
         let reservasCreadas = 0;
         let reservasOmitidas = 0;
         let reservasActualizadas = 0;
+        const facturadasSinActualizar = [];
         const errores = [];
 
         for (const row of data) {
@@ -125,7 +133,7 @@ router.post('/upload-booking', upload.single("excelFile"), async function (req, 
                 };
 
                 const existing = await executeQuery(
-                    'SELECT booking_id FROM casademiranda.bookings WHERE other_platform_reference = ?',
+                    'SELECT booking_id, confirmation_number FROM casademiranda.bookings WHERE other_platform_reference = ?',
                     [referencia]
                 );
                 const estadoExcel = (row['Estado'] ?? '').toLowerCase().trim();
@@ -159,7 +167,10 @@ router.post('/upload-booking', upload.single("excelFile"), async function (req, 
                         const nuevas = habitaciones.map(clave).sort();
                         const hanCambiado = JSON.stringify(actuales) !== JSON.stringify(nuevas);
 
-                        if (hanCambiado) {
+                        if (hanCambiado && estaFacturada(existing[0].confirmation_number)) {
+                            facturadasSinActualizar.push(existing[0].confirmation_number);
+                            reservasOmitidas++;
+                        } else if (hanCambiado) {
                             await updateBookingRooms(bookingId, habitaciones);
                             reservasActualizadas++;
                         } else {
@@ -185,6 +196,7 @@ router.post('/upload-booking', upload.single("excelFile"), async function (req, 
             reservasCreadas,
             reservasOmitidas,
             reservasActualizadas,
+            facturadasSinActualizar,
             errores,
         });
     } catch (err) {

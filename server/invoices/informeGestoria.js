@@ -33,7 +33,9 @@ export async function getClienteDetalle(year, quarter) {
             roomPrice,
             extraBedCount,
             extraBedPrice,
-            total: roomTotal + extraBedTotal,
+            // A céntimos, igual que el PDF (pdf/createPDF.js): con precios de 4 decimales,
+            // 83,3333 x 3 noches = 249,9999 -> 250,00
+            total: Number((roomTotal + extraBedTotal).toFixed(2)),
         };
     });
 }
