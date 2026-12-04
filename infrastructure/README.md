@@ -100,7 +100,7 @@ docker run hello-world
 ```bash
 git clone https://github.com/PabloCastroCastro/registroreservas.git
 cd registroreservas/infrastructure
-chmod +x launch-docker.sh db-import.sh generate-cert.sh
+chmod +x launch-docker.sh db-import.sh generate-cert.sh backup.sh
 ```
 
 Generar el certificado autofirmado para el acceso por la red local, con la IP del servidor (la misma que `API_HOST` en `.env`):
@@ -191,11 +191,75 @@ sudo systemctl start registroreservas
 ## Actualizar la aplicación
 
 ```bash
-cd ~/registroreservas
+cd ~/registroreservas/infrastructure
+~/registroreservas/infrastructure/backup.sh   # copia antes de tocar nada
 git pull
-cd infrastructure
-sudo systemctl restart registroreservas
+docker compose up -d --build
+docker compose restart nginx   # nginx guarda las IP de los contenedores: tras recrearlos da 502 hasta reiniciarlo
 ```
+
+Comprobar después que `https://<servidor>/` responde y que `/reserva` sin sesión devuelve 401.
+
+---
+
+## Copias de seguridad
+
+| Qué | Dónde | Cuándo | Script |
+|-----|-------|--------|--------|
+| Base de datos (`casademiranda-*.sql.gz`) y ficheros que no están en git (`ficheros-*.tgz`: `.env`, `password.json`, facturas y check-in) | `~/backups/registroreservas` en la Raspberry Pi | cada día a las 02:00 | `backup.sh` |
+| Copia fuera de la tarjeta SD | `%USERPROFILE%\Backups\registroreservas\raspberry` en el PC | cada día a las 13:00 o al iniciar sesión | `traer-copias.ps1` |
+
+En la Raspberry se conserva la última copia de cada uno de los últimos 7 días, 4 semanas y 6 meses; en el PC, las de los últimos 35 días y la última de cada mes durante dos años.
+
+Las copias llevan datos personales, y `.env` y `password.json` juntos dan acceso a todos los secretos: las carpetas solo son accesibles para el usuario. No subirlas a ningún sitio sin cifrar.
+
+### En la Raspberry
+
+```bash
+crontab -e
+```
+
+y añadir:
+
+```
+0 2 * * * /home/pablo/registroreservas/infrastructure/backup.sh >> /home/pablo/backups/registroreservas/backup.log 2>&1 # registroreservas-backup
+```
+
+Para probarlo a mano: `~/registroreservas/infrastructure/backup.sh`. Los fallos quedan en `backup.log` con `ERROR`; los avisos de poco disco, con `AVISO`.
+
+### En el PC
+
+Necesita entrar por SSH sin contraseña (clave sin frase de paso en `~/.ssh`; comprobar con `ssh -o BatchMode=yes pablo@192.168.1.171 true`). Desde `infrastructure`, en PowerShell y con tu usuario:
+
+```powershell
+.\traer-copias.ps1 -Instalar
+```
+
+Se copia a `%USERPROFILE%\Backups\registroreservas` y crea la tarea programada «Registroreservas - traer copias». Si cambia el script en el repositorio, volver a ejecutarlo con `-Instalar`. Para ver cómo fue:
+
+```powershell
+Get-ScheduledTaskInfo 'Registroreservas - traer copias' | Select-Object LastRunTime, LastTaskResult
+Get-Content "$env:USERPROFILE\Backups\registroreservas\raspberry\traer-copias.log" -Tail 5
+```
+
+`LastTaskResult` distinto de 0 o una línea con `ERROR` indican un fallo: la Raspberry no responde, o su copia más reciente tiene más de 26 horas (la copia diaria del servidor está fallando).
+
+### Restaurar
+
+```bash
+cd ~/registroreservas/infrastructure
+./backup.sh                                       # copia del estado actual, por si acaso
+
+# Base de datos: sustituye las tablas de casademiranda por las de la copia
+zcat ~/backups/registroreservas/casademiranda-AAAAMMDD-HHMMSS.sql.gz |
+  docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'
+
+# Ficheros: .env, password.json, facturas y check-in
+tar -xzf ~/backups/registroreservas/ficheros-AAAAMMDD-HHMMSS.tgz -C ~/registroreservas
+docker compose up -d --build backend && docker compose restart nginx
+```
+
+Desde el PC, copiar antes la copia a la Raspberry con `scp`. Conviene probar de vez en cuando que una copia se restaura, en un MySQL aparte: `docker run -d --name prueba -e MYSQL_ROOT_PASSWORD=prueba mysql:8.0.33`, importar con `docker exec -i prueba mysql -uroot -pprueba` y borrarlo al acabar.
 
 ---
 

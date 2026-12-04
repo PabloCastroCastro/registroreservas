@@ -31,6 +31,7 @@ nginx (80→443 redirect, SSL termination)
 - **Rama de producción**: `main`
 - **Arranque**: `infrastructure/launch-docker.sh` (hace `docker compose build frontend` antes que el resto para que nginx pueda copiar los estáticos)
 - **Base de datos**: exportar con `infrastructure/db-export.ps1` desde Windows, copiar con `scp` e importar con `infrastructure/db-import.sh`
+- **Copias de seguridad**: `infrastructure/backup.sh` (cron diario en la Pi, `~/backups/registroreservas`) y `infrastructure/traer-copias.ps1` (tarea programada en el PC). Ver `infrastructure/README.md`, "Copias de seguridad"
 - **Archivo de contraseñas**: `server/configuration/password.json` — NO está en el repo (gitignored). Hay que copiarlo manualmente a la Raspberry Pi con `scp` antes de rebuildar el backend.
 
 ## Convenciones importantes
