@@ -850,7 +850,7 @@ export default function BookingPage() {
                                         <div key={i} className="flex items-center justify-between border border-gray-light rounded-lg px-3 py-2">
                                             <div>
                                                 <p className="text-sm text-gray-dark font-medium">{r.habitacion}</p>
-                                                <p className="text-xs text-gray">{r.precio} € {r.supletorias > 0 ? `· ${r.supletorias} supletoria(s)` : ''}</p>
+                                                <p className="text-xs text-gray">{Number(r.precio).toFixed(2)} € {r.supletorias > 0 ? `· ${r.supletorias} supletoria(s)` : ''}</p>
                                             </div>
                                             <button type="button" onClick={() => removeEditRoom(i)} className="text-orange text-xs font-semibold px-2">✕</button>
                                         </div>
