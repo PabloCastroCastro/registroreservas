@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS `casademiranda`.`booking_room` (
   `booking_room_id` INT NOT NULL AUTO_INCREMENT,
   `booking_id` INT NOT NULL,
   `room_id` INT NOT NULL,
-  `price` INT NOT NULL,
+  `price` DECIMAL(10,4) NOT NULL,
   PRIMARY KEY (`booking_room_id`),
   INDEX `fk_bookings_rooms_bookings_idx` (`booking_id` ASC),
   CONSTRAINT `fk_bookings_rooms_bookings_idx` FOREIGN KEY (`booking_id`) REFERENCES `casademiranda`.`bookings` (`booking_id`) ON DELETE NO ACTION ON UPDATE NO ACTION,
@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS `casademiranda`.`booking_room_extra_bed` (
   `booking_extra_bed_id` INT NOT NULL AUTO_INCREMENT,
   `booking_room_id` INT NOT NULL,
   `number_bed` INT NOT NULL,
-  `price_bed` INT NOT NULL,
+  `price_bed` DECIMAL(10,4) NOT NULL,
   PRIMARY KEY (`booking_extra_bed_id`),
   INDEX `fk_bookings_extra_beds_bookings_rooms_idx` (`booking_room_id` ASC),
    CONSTRAINT `fk_bookings_extra_beds_bookings_rooms_idx` FOREIGN KEY (`booking_room_id`) REFERENCES `casademiranda`.`booking_room` (`booking_room_id`) ON DELETE NO ACTION ON UPDATE NO ACTION

@@ -12,6 +12,7 @@ type ImportResult = {
     reservasCreadas: number;
     reservasOmitidas: number;
     reservasActualizadas: number;
+    facturadasSinActualizar?: string[];
     errores: { referencia: string; error: string }[];
 };
 
@@ -172,6 +173,17 @@ export default function LoadBooking() {
                                 <p className="text-xs text-gray mt-1">Sin cambios (omitidas)</p>
                             </div>
                         </div>
+                        {(result.facturadasSinActualizar?.length ?? 0) > 0 && (
+                            <div className="mb-3">
+                                <p className="text-xs text-orange font-semibold uppercase tracking-wide mb-1">
+                                    {result.facturadasSinActualizar!.length} reserva(s) facturada(s) con otro precio en el Excel
+                                </p>
+                                <p className="text-xs text-gray-dark mb-1">
+                                    No se han actualizado para que no dejen de cuadrar con la factura ya emitida. Revisa si la factura es correcta.
+                                </p>
+                                <p className="text-xs text-gray-dark">{result.facturadasSinActualizar!.join(', ')}</p>
+                            </div>
+                        )}
                         {result.errores.length > 0 && (
                             <div>
                                 <p className="text-xs text-orange font-semibold uppercase tracking-wide mb-2">

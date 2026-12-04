@@ -14,7 +14,7 @@ export default function RoomComponent({ room }: RoomProps) {
             </div>
             <div>
                 <p className="text-xs text-gray uppercase tracking-wide">Precio</p>
-                <p className="text-gray-dark font-medium">{room.price} €</p>
+                <p className="text-gray-dark font-medium">{Number(room.price).toFixed(2)} €</p>
             </div>
             {room.extra_beds ? (
                 <>
@@ -24,7 +24,7 @@ export default function RoomComponent({ room }: RoomProps) {
                     </div>
                     <div>
                         <p className="text-xs text-gray uppercase tracking-wide">Precio supletoria</p>
-                        <p className="text-gray-dark font-medium">{room.price_extra_bed} €</p>
+                        <p className="text-gray-dark font-medium">{Number(room.price_extra_bed).toFixed(2)} €</p>
                     </div>
                 </>
             ) : (
